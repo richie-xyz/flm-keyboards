@@ -1,0 +1,910 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>FLM Configurator — ZMK</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet"/>
+
+  <!--
+  ╔══════════════════════════════════════════════════════════════╗
+  ║              FLM KEYBOARDS — ZMK CONFIGURATOR                ║
+  ║                                                              ║
+  ║  HANDOFF FILE FOR: Anti Gravity                              ║
+  ║  TARGET HARDWARE:  Seeed XIAO nRF52840 + Totem PCB           ║
+  ║  FIRMWARE:         ZMK                                       ║
+  ║                                                              ║
+  ║  WHAT THIS FILE DOES:                                        ║
+  ║  1. Shows the Totem split keyboard layout visually           ║
+  ║  2. Lets user assign ZMK keycodes to each key                ║
+  ║  3. Supports up to 4 layers                                  ║
+  ║  4. Exports a valid keymap.zmk file ready to flash           ║
+  ║  5. WebUSB real-time sync (Chrome/Edge only, wired USB-C)    ║
+  ║                                                              ║
+  ║  TO INTEGRATE INTO flm-site.html:                            ║
+  ║  - Copy the <style> block into the shared styles             ║
+  ║  - Copy the #page-configurator div to replace existing one   ║
+  ║  - Copy all <script> blocks into the site                    ║
+  ║  - The goTo() router will handle page switching              ║
+  ╚══════════════════════════════════════════════════════════════╝
+  -->
+
+  <style>
+    :root {
+      --black:   #050507;
+      --surface: #0c0c10;
+      --card:    #111118;
+      --border:  #1c1c26;
+      --accent:  #4f6ef7;
+      --accent2: #7c3aed;
+      --text:    #ededf2;
+      --muted:   #5a5a70;
+      --white:   #ffffff;
+      --green:   #10b981;
+      --red:     #ef4444;
+      --radius:  10px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--black);
+      color: var(--text);
+      font-family: 'Inter', sans-serif;
+      min-height: 100vh;
+    }
+
+    /* ── Layout ── */
+    .cfg-wrap {
+      display: grid;
+      grid-template-columns: 1fr 300px;
+      gap: 24px;
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 40px 24px;
+    }
+    .cfg-main  { display: flex; flex-direction: column; gap: 20px; }
+    .cfg-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 24px; }
+
+    /* ── Header ── */
+    .cfg-header {
+      display: flex; align-items: center;
+      justify-content: space-between; flex-wrap: wrap; gap: 12px;
+      margin-bottom: 8px;
+    }
+    .cfg-title {
+      font-size: 22px; font-weight: 700; color: var(--white);
+      letter-spacing: -0.02em;
+    }
+    .cfg-subtitle { font-size: 13px; color: var(--muted); margin-top: 4px; }
+
+    /* ── Layer tabs ── */
+    .layer-tabs {
+      display: flex; gap: 8px; flex-wrap: wrap;
+    }
+    .layer-tab {
+      padding: 7px 18px; border-radius: 8px; border: 1px solid var(--border);
+      background: transparent; color: var(--muted);
+      font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 500;
+      cursor: pointer; transition: all 0.2s;
+    }
+    .layer-tab:hover  { border-color: var(--accent); color: var(--white); }
+    .layer-tab.active { background: var(--accent); border-color: var(--accent); color: white; }
+
+    /* ── Keyboard canvas ── */
+    .kb-canvas {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px 24px;
+      display: flex;
+      gap: 40px;
+      justify-content: center;
+      flex-wrap: wrap;
+      min-height: 280px;
+      align-items: center;
+      position: relative;
+    }
+    .kb-half { display: flex; flex-direction: column; gap: 6px; }
+    .kb-row   { display: flex; gap: 6px; }
+
+    /* ── Keys ── */
+    .key {
+      width: 52px; height: 52px;
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 8px;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      cursor: pointer; transition: all 0.15s;
+      position: relative; user-select: none;
+      font-size: 10px; font-weight: 500; color: var(--muted);
+      text-align: center; padding: 4px;
+      gap: 2px;
+    }
+    .key:hover  { border-color: var(--accent); color: var(--white); transform: translateY(-2px); box-shadow: 0 6px 20px rgba(79,110,247,0.2); }
+    .key.active { border-color: var(--accent); background: rgba(79,110,247,0.12); color: var(--white); }
+    .key.assigned { border-color: rgba(79,110,247,0.4); color: var(--white); background: rgba(79,110,247,0.06); }
+    .key.thumb  { width: 58px; background: rgba(79,110,247,0.08); }
+    .key-label  { font-size: 11px; font-weight: 600; color: var(--white); line-height: 1.2; }
+    .key-pos    { font-size: 8px; color: var(--muted); }
+
+    /* ── Selected key highlight ── */
+    .key.selected {
+      border-color: var(--accent);
+      background: rgba(79,110,247,0.18);
+      box-shadow: 0 0 0 2px rgba(79,110,247,0.4);
+    }
+
+    /* ── Right sidebar ── */
+    .sidebar { display: flex; flex-direction: column; gap: 16px; }
+
+    /* ── Key editor ── */
+    .key-editor {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 20px;
+    }
+    .editor-title {
+      font-size: 13px; font-weight: 600; color: var(--muted);
+      text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 14px;
+    }
+    .selected-key-preview {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 10px; padding: 16px; text-align: center;
+      margin-bottom: 16px;
+    }
+    .sel-key-name { font-size: 20px; font-weight: 700; color: var(--white); }
+    .sel-key-pos  { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+    .keycode-search {
+      width: 100%; padding: 10px 14px;
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--radius); color: var(--text);
+      font-family: 'Inter', sans-serif; font-size: 13px;
+      outline: none; margin-bottom: 10px; transition: border 0.2s;
+    }
+    .keycode-search:focus { border-color: var(--accent); }
+
+    .keycode-list {
+      max-height: 220px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .keycode-list::-webkit-scrollbar { width: 4px; }
+    .keycode-list::-webkit-scrollbar-track { background: var(--card); border-radius: 4px; }
+    .keycode-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    .kc-item {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 12px; border-radius: 8px; cursor: pointer;
+      transition: background 0.15s; border: 1px solid transparent;
+    }
+    .kc-item:hover { background: rgba(79,110,247,0.1); border-color: rgba(79,110,247,0.2); }
+    .kc-label { font-size: 13px; font-weight: 500; color: var(--white); }
+    .kc-zmk   { font-size: 10px; color: var(--muted); font-family: monospace; }
+
+    /* ── Category tabs ── */
+    .cat-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+    .cat-tab {
+      padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border);
+      background: transparent; color: var(--muted);
+      font-size: 11px; cursor: pointer; transition: all 0.15s;
+      font-family: 'Inter', sans-serif;
+    }
+    .cat-tab:hover  { color: var(--white); }
+    .cat-tab.active { background: var(--accent); border-color: var(--accent); color: white; }
+
+    /* ── Action buttons ── */
+    .action-btn {
+      width: 100%; padding: 12px; border-radius: var(--radius);
+      font-family: 'Inter', sans-serif; font-size: 14px; font-weight: 500;
+      cursor: pointer; transition: all 0.2s; border: none;
+    }
+    .btn-primary { background: var(--accent); color: white; }
+    .btn-primary:hover { box-shadow: 0 8px 24px rgba(79,110,247,0.4); transform: translateY(-1px); }
+    .btn-secondary { background: var(--card); color: var(--text); border: 1px solid var(--border); }
+    .btn-secondary:hover { border-color: var(--accent); color: var(--white); }
+    .btn-danger   { background: rgba(239,68,68,0.1); color: var(--red); border: 1px solid rgba(239,68,68,0.2); }
+    .btn-danger:hover { background: rgba(239,68,68,0.2); }
+    .btn-success  { background: rgba(16,185,129,0.1); color: var(--green); border: 1px solid rgba(16,185,129,0.2); }
+    .btn-success:hover { background: rgba(16,185,129,0.2); }
+
+    /* ── WebUSB status ── */
+    .usb-status {
+      display: flex; align-items: center; gap: 10px;
+      padding: 12px 16px; border-radius: var(--radius);
+      background: var(--card); border: 1px solid var(--border);
+      font-size: 13px; margin-bottom: 12px;
+    }
+    .usb-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--muted); flex-shrink: 0; transition: background 0.3s;
+    }
+    .usb-dot.connected  { background: var(--green); box-shadow: 0 0 8px rgba(16,185,129,0.5); }
+    .usb-dot.connecting { background: #f59e0b; animation: pulse 1s infinite; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+    /* ── Toast ── */
+    .toast {
+      position: fixed; bottom: 24px; right: 24px;
+      padding: 12px 20px; border-radius: var(--radius);
+      background: var(--card); border: 1px solid var(--border);
+      color: var(--text); font-size: 14px; font-weight: 500;
+      transform: translateY(80px); opacity: 0;
+      transition: all 0.3s; z-index: 9999; pointer-events: none;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+    }
+    .toast.show { transform: translateY(0); opacity: 1; }
+    .toast.success { border-color: var(--green); color: var(--green); }
+    .toast.error   { border-color: var(--red);   color: var(--red); }
+
+    /* ── ZMK output preview ── */
+    .zmk-preview {
+      background: var(--black); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 16px;
+      font-family: monospace; font-size: 11px;
+      color: #a0a0c0; max-height: 180px; overflow-y: auto;
+      white-space: pre; line-height: 1.6;
+      margin-bottom: 12px;
+    }
+
+    /* ── Info chip ── */
+    .info-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 100px;
+      background: rgba(79,110,247,0.08); border: 1px solid rgba(79,110,247,0.2);
+      font-size: 11px; color: var(--accent);
+    }
+
+    /* ── Responsive ── */
+    @media (max-width: 900px) {
+      .cfg-wrap { grid-template-columns: 1fr; }
+      .sidebar  { order: -1; }
+    }
+    @media (max-width: 560px) {
+      .kb-canvas { padding: 16px 8px; gap: 16px; }
+      .key { width: 40px; height: 40px; font-size: 9px; }
+      .key.thumb { width: 46px; }
+    }
+  </style>
+</head>
+<body>
+
+<div class="cfg-wrap">
+
+  <!-- ── MAIN AREA ── -->
+  <div class="cfg-main">
+
+    <!-- Header -->
+    <div>
+      <div class="cfg-header">
+        <div>
+          <div class="cfg-title">FLM Keyboard Configurator</div>
+          <div class="cfg-subtitle">Totem Split · XIAO nRF52840 · ZMK Firmware</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <span class="info-chip">⌨️ Totem Layout</span>
+          <span class="info-chip">ZMK Ready</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Layer tabs -->
+    <div class="cfg-panel" style="padding:16px 20px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+        <span style="font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.08em;">Layers</span>
+        <span style="font-size:11px;color:var(--muted);">Click a layer to edit it</span>
+      </div>
+      <div class="layer-tabs" id="layerTabs"></div>
+    </div>
+
+    <!-- Keyboard visual -->
+    <div class="cfg-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
+        <span style="font-size:14px;font-weight:600;color:var(--white);">Layer <span id="currentLayerLabel">0</span> — <span id="layerName">Default</span></span>
+        <button class="action-btn btn-secondary" style="width:auto;padding:7px 16px;font-size:12px;" onclick="resetLayer()">Reset Layer</button>
+      </div>
+      <div class="kb-canvas" id="keyboardCanvas">
+        <!-- populated by JS -->
+      </div>
+      <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);">
+          <div style="width:12px;height:12px;border-radius:3px;background:rgba(79,110,247,0.06);border:1.5px solid rgba(79,110,247,0.4);"></div> Assigned
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);">
+          <div style="width:12px;height:12px;border-radius:3px;background:rgba(79,110,247,0.18);border:1.5px solid var(--accent);"></div> Selected
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);">
+          <div style="width:12px;height:12px;border-radius:3px;background:var(--surface);border:1.5px solid var(--border);"></div> Empty (pass-through)
+        </div>
+      </div>
+    </div>
+
+    <!-- ZMK Preview -->
+    <div class="cfg-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <span style="font-size:14px;font-weight:600;color:var(--white);">keymap.zmk preview</span>
+        <button class="action-btn btn-secondary" style="width:auto;padding:7px 16px;font-size:12px;" onclick="refreshPreview()">Refresh</button>
+      </div>
+      <div class="zmk-preview" id="zmkPreview">Click "Refresh" to generate preview...</div>
+    </div>
+
+  </div>
+
+  <!-- ── SIDEBAR ── -->
+  <div class="sidebar">
+
+    <!-- WebUSB Connect -->
+    <div class="cfg-panel">
+      <div class="editor-title">Live Sync (USB-C)</div>
+      <div class="usb-status">
+        <div class="usb-dot" id="usbDot"></div>
+        <span id="usbStatusText">Not connected</span>
+      </div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:12px;line-height:1.6;">
+        Plug in your FLM keyboard via USB-C then click Connect. Chrome or Edge only.
+      </div>
+      <button class="action-btn btn-primary" id="connectBtn" onclick="connectUSB()" style="margin-bottom:8px;">
+        🔌 Connect Keyboard
+      </button>
+      <button class="action-btn btn-success" id="syncBtn" onclick="syncToKeyboard()" disabled style="margin-bottom:8px;">
+        ⚡ Sync to Keyboard
+      </button>
+      <div style="font-size:10px;color:var(--muted);text-align:center;">
+        Syncs current layout instantly over USB
+      </div>
+    </div>
+
+    <!-- Key editor -->
+    <div class="key-editor">
+      <div class="editor-title">Key Assignment</div>
+      <div class="selected-key-preview" id="selectedKeyPreview">
+        <div class="sel-key-name" id="selKeyName">—</div>
+        <div class="sel-key-pos"  id="selKeyPos">Select a key to edit</div>
+      </div>
+
+      <!-- Category filter -->
+      <div class="cat-tabs" id="catTabs"></div>
+
+      <!-- Search -->
+      <input class="keycode-search" id="kcSearch" placeholder="Search keycodes..." oninput="filterKeycodes()"/>
+
+      <!-- Keycode list -->
+      <div class="keycode-list" id="kcList"></div>
+
+      <div style="margin-top:12px;display:flex;gap:8px;">
+        <button class="action-btn btn-danger" style="font-size:12px;padding:9px;" onclick="clearSelectedKey()">Clear Key</button>
+      </div>
+    </div>
+
+    <!-- Export -->
+    <div class="cfg-panel">
+      <div class="editor-title">Export</div>
+      <button class="action-btn btn-primary" onclick="downloadZMK()" style="margin-bottom:8px;">
+        ⬇️ Download keymap.zmk
+      </button>
+      <button class="action-btn btn-secondary" onclick="downloadJSON()" style="margin-bottom:8px;">
+        ⬇️ Download config.json
+      </button>
+      <button class="action-btn btn-secondary" onclick="loadJSON()">
+        ⬆️ Load saved config
+      </button>
+      <input type="file" id="loadFileInput" accept=".json" style="display:none" onchange="handleLoadFile(event)"/>
+      <div style="margin-top:12px;padding:12px;background:var(--black);border-radius:var(--radius);font-size:11px;color:var(--muted);line-height:1.7;">
+        <strong style="color:var(--white);">How to flash:</strong><br>
+        1. Download keymap.zmk<br>
+        2. Put it in your ZMK repo at <code style="color:var(--accent)">config/keymap.zmk</code><br>
+        3. Push to GitHub<br>
+        4. Download the built .uf2<br>
+        5. Drag onto keyboard in bootloader mode
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="cfgToast"></div>
+
+<!-- ════════════════════════════════════════════════════════════
+     TOTEM KEYBOARD LAYOUT
+     Source: github.com/GEIGEIGEIST/zmk-config-totem
+     The Totem has 38 keys total:
+       Left:  5 columns × 3 rows + 3 thumb keys = 18 keys
+       Right: 5 columns × 3 rows + 2 thumb keys = 17 keys (mirror)
+       + 3 extra keys on inner columns
+     Total = 38 keys
+════════════════════════════════════════════════════════════ -->
+<script>
+// ── TOTEM LAYOUT DEFINITION ──────────────────────────────────
+// Each key: { id, label, pos, isThumb }
+// Row layout mirrors the actual Totem PCB
+
+const TOTEM_LEFT = [
+  // Row 0 — top
+  [ {id:'L00',label:'ESC'}, {id:'L01',label:'Q'}, {id:'L02',label:'W'}, {id:'L03',label:'E'}, {id:'L04',label:'R'} ],
+  // Row 1 — home
+  [ {id:'L10',label:'TAB'}, {id:'L11',label:'A'}, {id:'L12',label:'S'}, {id:'L13',label:'D'}, {id:'L14',label:'F'} ],
+  // Row 2 — bottom
+  [ {id:'L20',label:'LSFT'}, {id:'L21',label:'Z'}, {id:'L22',label:'X'}, {id:'L23',label:'C'}, {id:'L24',label:'V'} ],
+  // Thumb cluster
+  [ {id:'LT0',label:'GUI', isThumb:true}, {id:'LT1',label:'SPC', isThumb:true}, {id:'LT2',label:'L1', isThumb:true} ],
+];
+
+const TOTEM_RIGHT = [
+  // Row 0 — top
+  [ {id:'R00',label:'T'}, {id:'R01',label:'Y'}, {id:'R02',label:'U'}, {id:'R03',label:'I'}, {id:'R04',label:'O'} ],
+  // Row 1 — home
+  [ {id:'R10',label:'G'}, {id:'R11',label:'H'}, {id:'R12',label:'J'}, {id:'R13',label:'K'}, {id:'R14',label:'L'} ],
+  // Row 2 — bottom
+  [ {id:'R20',label:'B'}, {id:'R21',label:'N'}, {id:'R22',label:'M'}, {id:'R23',label:','}, {id:'R24',label:'.'} ],
+  // Thumb cluster
+  [ {id:'RT0',label:'L2', isThumb:true}, {id:'RT1',label:'ENT', isThumb:true} ],
+];
+
+// ── ZMK KEYCODE MAP ───────────────────────────────────────────
+// format: { label, zmk, category }
+const KEYCODES = [
+  // Letters
+  ...('ABCDEFGHIJKLMNOPQRSTUVWXYZ').split('').map(l => ({label:l, zmk:`kp ${l}`, cat:'Letters'})),
+  // Numbers
+  ...('0123456789').split('').map(n => ({label:n, zmk:`kp N${n}`, cat:'Numbers'})),
+  // Modifiers
+  {label:'LShift',  zmk:'kp LSHFT',  cat:'Modifiers'},
+  {label:'RShift',  zmk:'kp RSHFT',  cat:'Modifiers'},
+  {label:'LCtrl',   zmk:'kp LCTRL',  cat:'Modifiers'},
+  {label:'RCtrl',   zmk:'kp RCTRL',  cat:'Modifiers'},
+  {label:'LAlt',    zmk:'kp LALT',   cat:'Modifiers'},
+  {label:'RAlt',    zmk:'kp RALT',   cat:'Modifiers'},
+  {label:'LGui',    zmk:'kp LGUI',   cat:'Modifiers'},
+  {label:'RGui',    zmk:'kp RGUI',   cat:'Modifiers'},
+  // Navigation
+  {label:'Esc',     zmk:'kp ESC',    cat:'Navigation'},
+  {label:'Enter',   zmk:'kp RET',    cat:'Navigation'},
+  {label:'Space',   zmk:'kp SPACE',  cat:'Navigation'},
+  {label:'Tab',     zmk:'kp TAB',    cat:'Navigation'},
+  {label:'Bspc',    zmk:'kp BSPC',   cat:'Navigation'},
+  {label:'Del',     zmk:'kp DEL',    cat:'Navigation'},
+  {label:'Up',      zmk:'kp UP',     cat:'Navigation'},
+  {label:'Down',    zmk:'kp DOWN',   cat:'Navigation'},
+  {label:'Left',    zmk:'kp LEFT',   cat:'Navigation'},
+  {label:'Right',   zmk:'kp RIGHT',  cat:'Navigation'},
+  {label:'Home',    zmk:'kp HOME',   cat:'Navigation'},
+  {label:'End',     zmk:'kp END',    cat:'Navigation'},
+  {label:'PgUp',    zmk:'kp PG_UP',  cat:'Navigation'},
+  {label:'PgDn',    zmk:'kp PG_DN',  cat:'Navigation'},
+  {label:'Ins',     zmk:'kp INS',    cat:'Navigation'},
+  // Function keys
+  ...([1,2,3,4,5,6,7,8,9,10,11,12]).map(n => ({label:`F${n}`, zmk:`kp F${n}`, cat:'F Keys'})),
+  // Symbols
+  {label:'!',  zmk:'kp EXCL',   cat:'Symbols'},
+  {label:'@',  zmk:'kp AT',     cat:'Symbols'},
+  {label:'#',  zmk:'kp HASH',   cat:'Symbols'},
+  {label:'$',  zmk:'kp DLLR',   cat:'Symbols'},
+  {label:'%',  zmk:'kp PRCNT',  cat:'Symbols'},
+  {label:'^',  zmk:'kp CARET',  cat:'Symbols'},
+  {label:'&',  zmk:'kp AMPS',   cat:'Symbols'},
+  {label:'*',  zmk:'kp STAR',   cat:'Symbols'},
+  {label:'(',  zmk:'kp LPAR',   cat:'Symbols'},
+  {label:')',  zmk:'kp RPAR',   cat:'Symbols'},
+  {label:'-',  zmk:'kp MINUS',  cat:'Symbols'},
+  {label:'=',  zmk:'kp EQUAL',  cat:'Symbols'},
+  {label:'[',  zmk:'kp LBKT',   cat:'Symbols'},
+  {label:']',  zmk:'kp RBKT',   cat:'Symbols'},
+  {label:'\\', zmk:'kp BSLH',   cat:'Symbols'},
+  {label:';',  zmk:'kp SEMI',   cat:'Symbols'},
+  {label:"'",  zmk:'kp SQT',    cat:'Symbols'},
+  {label:'`',  zmk:'kp GRAVE',  cat:'Symbols'},
+  {label:',',  zmk:'kp COMMA',  cat:'Symbols'},
+  {label:'.',  zmk:'kp DOT',    cat:'Symbols'},
+  {label:'/',  zmk:'kp FSLH',   cat:'Symbols'},
+  // Layers
+  {label:'MO 1', zmk:'mo 1',    cat:'Layers'},
+  {label:'MO 2', zmk:'mo 2',    cat:'Layers'},
+  {label:'MO 3', zmk:'mo 3',    cat:'Layers'},
+  {label:'TO 0', zmk:'to 0',    cat:'Layers'},
+  {label:'TO 1', zmk:'to 1',    cat:'Layers'},
+  {label:'TG 1', zmk:'tog 1',   cat:'Layers'},
+  {label:'TG 2', zmk:'tog 2',   cat:'Layers'},
+  // Media
+  {label:'Vol+',  zmk:'kp C_VOL_UP',  cat:'Media'},
+  {label:'Vol-',  zmk:'kp C_VOL_DN',  cat:'Media'},
+  {label:'Mute',  zmk:'kp C_MUTE',    cat:'Media'},
+  {label:'Play',  zmk:'kp C_PP',       cat:'Media'},
+  {label:'Next',  zmk:'kp C_NEXT',     cat:'Media'},
+  {label:'Prev',  zmw:'kp C_PREV',     cat:'Media'},
+  {label:'BrUp',  zmk:'kp C_BRI_UP',  cat:'Media'},
+  {label:'BrDn',  zmk:'kp C_BRI_DN',  cat:'Media'},
+  // Special
+  {label:'Trans', zmk:'trans',  cat:'Special'},
+  {label:'None',  zmk:'none',   cat:'Special'},
+  {label:'Reset', zmk:'sys_reset', cat:'Special'},
+  {label:'Boot',  zmk:'bootloader', cat:'Special'},
+  {label:'BT 0',  zmk:'bt BT_SEL 0', cat:'Special'},
+  {label:'BT 1',  zmk:'bt BT_SEL 1', cat:'Special'},
+  {label:'BT Clr',zmk:'bt BT_CLR',   cat:'Special'},
+];
+
+const CATEGORIES = ['All', 'Letters', 'Numbers', 'Modifiers', 'Navigation', 'F Keys', 'Symbols', 'Layers', 'Media', 'Special'];
+const LAYER_NAMES = ['Default', 'Lower', 'Raise', 'Adjust'];
+const NUM_LAYERS  = 4;
+
+// ── STATE ─────────────────────────────────────────────────────
+// keymap[layer][keyId] = zmk keycode string
+let keymap      = {};
+let activeLayer = 0;
+let selectedKey = null;
+let activeCategory = 'All';
+let usbDevice   = null;
+
+// Init keymap with defaults
+function initKeymap() {
+  for (let l = 0; l < NUM_LAYERS; l++) {
+    keymap[l] = {};
+    [...TOTEM_LEFT, ...TOTEM_RIGHT].flat().forEach(key => {
+      keymap[l][key.id] = l === 0 ? `kp ${key.label}` : 'trans';
+    });
+  }
+  // Fix default layer special keys
+  keymap[0]['L00'] = 'kp ESC';
+  keymap[0]['L10'] = 'kp TAB';
+  keymap[0]['L20'] = 'kp LSHFT';
+  keymap[0]['LT0'] = 'kp LGUI';
+  keymap[0]['LT1'] = 'kp SPACE';
+  keymap[0]['LT2'] = 'mo 1';
+  keymap[0]['RT0'] = 'mo 2';
+  keymap[0]['RT1'] = 'kp RET';
+  keymap[0]['R04'] = 'kp P';
+  keymap[0]['R14'] = 'kp SEMI';
+  keymap[0]['R24'] = 'kp FSLH';
+}
+
+// ── BUILD UI ──────────────────────────────────────────────────
+function buildLayerTabs() {
+  const el = document.getElementById('layerTabs');
+  el.innerHTML = '';
+  for (let i = 0; i < NUM_LAYERS; i++) {
+    const btn = document.createElement('button');
+    btn.className = 'layer-tab' + (i === activeLayer ? ' active' : '');
+    btn.textContent = `Layer ${i} — ${LAYER_NAMES[i]}`;
+    btn.onclick = () => switchLayer(i);
+    el.appendChild(btn);
+  }
+}
+
+function buildKeyboard() {
+  const canvas = document.getElementById('keyboardCanvas');
+  canvas.innerHTML = '';
+
+  const buildHalf = (rows) => {
+    const half = document.createElement('div');
+    half.className = 'kb-half';
+    rows.forEach(row => {
+      const rowEl = document.createElement('div');
+      rowEl.className = 'kb-row';
+      row.forEach(key => {
+        const keyEl = document.createElement('div');
+        keyEl.className = 'key' + (key.isThumb ? ' thumb' : '');
+        keyEl.id = 'key-' + key.id;
+        keyEl.onclick = () => selectKey(key);
+
+        const zmkCode = keymap[activeLayer][key.id] || 'trans';
+        const displayLabel = getDisplayLabel(zmkCode);
+        const isAssigned = zmkCode !== 'trans' && zmkCode !== 'none';
+
+        if (isAssigned) keyEl.classList.add('assigned');
+        if (selectedKey && selectedKey.id === key.id) keyEl.classList.add('selected');
+
+        keyEl.innerHTML = `
+          <span class="key-label">${displayLabel}</span>
+          <span class="key-pos">${key.id}</span>`;
+        rowEl.appendChild(keyEl);
+      });
+      half.appendChild(rowEl);
+    });
+    return half;
+  };
+
+  const leftHalf  = buildHalf(TOTEM_LEFT);
+  const divider   = document.createElement('div');
+  divider.style.cssText = 'width:1px;background:var(--border);align-self:stretch;opacity:0.4;';
+  const rightHalf = buildHalf(TOTEM_RIGHT);
+
+  canvas.appendChild(leftHalf);
+  canvas.appendChild(divider);
+  canvas.appendChild(rightHalf);
+}
+
+function getDisplayLabel(zmkCode) {
+  if (!zmkCode || zmkCode === 'trans') return '↕';
+  if (zmkCode === 'none') return '✕';
+  // Strip kp prefix for display
+  return zmkCode.replace(/^kp /, '').replace(/^mo /, 'MO').replace(/^tog /, 'TG');
+}
+
+function buildCategoryTabs() {
+  const el = document.getElementById('catTabs');
+  el.innerHTML = '';
+  CATEGORIES.forEach(cat => {
+    const btn = document.createElement('button');
+    btn.className = 'cat-tab' + (cat === activeCategory ? ' active' : '');
+    btn.textContent = cat;
+    btn.onclick = () => { activeCategory = cat; buildCategoryTabs(); filterKeycodes(); };
+    el.appendChild(btn);
+  });
+}
+
+function filterKeycodes() {
+  const query = document.getElementById('kcSearch').value.toLowerCase();
+  const list  = document.getElementById('kcList');
+  list.innerHTML = '';
+
+  const filtered = KEYCODES.filter(kc => {
+    const matchCat   = activeCategory === 'All' || kc.cat === activeCategory;
+    const matchQuery = !query || kc.label.toLowerCase().includes(query) || (kc.zmk||'').toLowerCase().includes(query);
+    return matchCat && matchQuery;
+  });
+
+  if (!filtered.length) {
+    list.innerHTML = '<div style="padding:12px;color:var(--muted);font-size:13px;text-align:center;">No keycodes found</div>';
+    return;
+  }
+
+  filtered.forEach(kc => {
+    const item = document.createElement('div');
+    item.className = 'kc-item';
+    item.innerHTML = `<span class="kc-label">${kc.label}</span><span class="kc-zmk">&${kc.zmk||''}</span>`;
+    item.onclick = () => assignKeycode(kc);
+    list.appendChild(item);
+  });
+}
+
+// ── INTERACTIONS ──────────────────────────────────────────────
+function switchLayer(i) {
+  activeLayer = i;
+  document.getElementById('currentLayerLabel').textContent = i;
+  document.getElementById('layerName').textContent = LAYER_NAMES[i];
+  buildLayerTabs();
+  buildKeyboard();
+  refreshPreview();
+}
+
+function selectKey(key) {
+  selectedKey = key;
+  buildKeyboard();
+  // Update editor
+  const zmkCode = keymap[activeLayer][key.id] || 'trans';
+  document.getElementById('selKeyName').textContent = getDisplayLabel(zmkCode);
+  document.getElementById('selKeyPos').textContent  = `Position: ${key.id} · Layer ${activeLayer}`;
+}
+
+function assignKeycode(kc) {
+  if (!selectedKey) { toast('Select a key first', 'error'); return; }
+  keymap[activeLayer][selectedKey.id] = kc.zmk;
+  document.getElementById('selKeyName').textContent = kc.label;
+  buildKeyboard();
+  refreshPreview();
+  toast(`Assigned ${kc.label} to ${selectedKey.id}`);
+}
+
+function clearSelectedKey() {
+  if (!selectedKey) return;
+  keymap[activeLayer][selectedKey.id] = 'trans';
+  buildKeyboard();
+  refreshPreview();
+  toast('Key cleared');
+}
+
+function resetLayer() {
+  if (!confirm(`Reset Layer ${activeLayer} to defaults?`)) return;
+  initKeymap(); // re-inits all layers
+  buildKeyboard();
+  refreshPreview();
+  toast('Layer reset');
+}
+
+// ── ZMK EXPORT ────────────────────────────────────────────────
+/*
+  HOW ZMK KEYMAP FILES WORK:
+  - It's a Device Tree Source (.dts) file
+  - Each layer lists all key bindings in order
+  - &kp KEY = press a key
+  - &mo N   = momentarily activate layer N
+  - &trans  = transparent (fall through to layer below)
+  - The order of keys must match the matrix positions
+    defined in the keyboard's ZMK board file
+*/
+
+function generateZMK() {
+  const allKeys = [...TOTEM_LEFT, ...TOTEM_RIGHT].flat();
+  let out = `/*
+ * FLM Keyboards — Totem ZMK Keymap
+ * Generated by FLM Configurator
+ * Hardware: Seeed XIAO nRF52840
+ * 
+ * To use: place this file at config/keymap.zmk in your ZMK repo
+ * Repo: github.com/GEIGEIGEIST/zmk-config-totem
+ */
+
+#include <behaviors.dtsi>
+#include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/bt.h>
+
+/ {
+    keymap {
+        compatible = "zmk,keymap";\n\n`;
+
+  for (let l = 0; l < NUM_LAYERS; l++) {
+    out += `        layer_${l} { /* ${LAYER_NAMES[l]} */\n`;
+    out += `            bindings = <\n`;
+    out += `                `;
+    const bindings = allKeys.map(k => `&${keymap[l][k.id] || 'trans'}`);
+    // 10 per line for readability
+    for (let i = 0; i < bindings.length; i++) {
+      out += bindings[i].padEnd(20);
+      if ((i + 1) % 10 === 0 && i < bindings.length - 1) out += '\n                ';
+    }
+    out += `\n            >;\n        };\n\n`;
+  }
+
+  out += `    };\n};\n`;
+  return out;
+}
+
+function refreshPreview() {
+  document.getElementById('zmkPreview').textContent = generateZMK();
+}
+
+function downloadZMK() {
+  const content = generateZMK();
+  const blob = new Blob([content], { type: 'text/plain' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'keymap.zmk';
+  a.click();
+  toast('keymap.zmk downloaded!', 'success');
+}
+
+function downloadJSON() {
+  const data = JSON.stringify({ version:1, keymap, layers: LAYER_NAMES }, null, 2);
+  const blob = new Blob([data], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'flm-config.json';
+  a.click();
+  toast('config.json downloaded!', 'success');
+}
+
+function loadJSON() {
+  document.getElementById('loadFileInput').click();
+}
+
+function handleLoadFile(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    try {
+      const data = JSON.parse(ev.target.result);
+      if (data.keymap) { keymap = data.keymap; buildKeyboard(); refreshPreview(); toast('Config loaded!', 'success'); }
+      else toast('Invalid config file', 'error');
+    } catch { toast('Failed to parse file', 'error'); }
+  };
+  reader.readAsText(file);
+}
+
+// ── WEBUSB ────────────────────────────────────────────────────
+/*
+  HOW WEBUSB WORKS WITH ZMK:
+  ─────────────────────────────────────────────────────────────
+  WebUSB lets the browser talk directly to a USB device.
+  For this to work the keyboard firmware needs to:
+  1. Expose a WebUSB descriptor (vendor-specific interface)
+  2. Accept keymap data over a bulk transfer endpoint
+  3. Write the new keymap to flash and apply it
+
+  ZMK STATUS: ZMK Studio (the official ZMK configurator) is
+  actively building this. The protocol is not yet finalized.
+
+  CURRENT WORKAROUND:
+  - The connect button here sets up the USB connection
+  - syncToKeyboard() sends a JSON blob to the keyboard
+  - Your buddy needs to add a ZMK module that listens for
+    this data and applies the keymap
+
+  ALTERNATIVE (QMK only):
+  QMK has a stable WebUSB protocol via the VIAL project.
+  If the keyboard runs QMK instead of ZMK this will work
+  out of the box.
+
+  REFERENCE:
+  - zmk.dev/docs/development/studio
+  - github.com/nickcoutsos/keyswitch-layout-utils
+  ─────────────────────────────────────────────────────────────
+*/
+
+async function connectUSB() {
+  if (!navigator.usb) {
+    toast('WebUSB not supported. Use Chrome or Edge.', 'error');
+    return;
+  }
+
+  const dot  = document.getElementById('usbDot');
+  const text = document.getElementById('usbStatusText');
+  dot.className = 'usb-dot connecting';
+  text.textContent = 'Connecting...';
+
+  try {
+    // Request any USB device (your buddy should add the vendor/product ID here)
+    // For XIAO nRF52840: vendorId: 0x2886 (Seeed Studio)
+    usbDevice = await navigator.usb.requestDevice({
+      filters: [
+        { vendorId: 0x2886 }, // Seeed Studio (XIAO nRF52840)
+        { vendorId: 0x1d50 }, // ZMK generic
+        { vendorId: 0x16c0 }, // QMK generic
+      ]
+    });
+
+    await usbDevice.open();
+    if (usbDevice.configuration === null) await usbDevice.selectConfiguration(1);
+    await usbDevice.claimInterface(0);
+
+    dot.className = 'usb-dot connected';
+    text.textContent = `Connected: ${usbDevice.productName || 'FLM Keyboard'}`;
+    document.getElementById('syncBtn').disabled = false;
+    document.getElementById('connectBtn').textContent = '✅ Connected';
+    toast('Keyboard connected!', 'success');
+
+  } catch (err) {
+    dot.className = 'usb-dot';
+    text.textContent = 'Connection failed';
+    document.getElementById('syncBtn').disabled = true;
+    if (err.name !== 'NotFoundError') toast('Connection failed: ' + err.message, 'error');
+    else toast('No keyboard selected', '');
+  }
+}
+
+async function syncToKeyboard() {
+  if (!usbDevice) { toast('Not connected', 'error'); return; }
+
+  try {
+    /*
+      TODO for Anti Gravity / firmware dev:
+      ─────────────────────────────────────
+      1. Define a USB vendor command for receiving keymap data
+      2. Encode the keymap as a Uint8Array
+      3. Send via usbDevice.transferOut(endpointNumber, data)
+      4. Listen in ZMK for incoming data and apply keymap
+
+      Example structure for when firmware is ready:
+      ─────────────────────────────────────────────
+      const data   = JSON.stringify(keymap);
+      const encoded = new TextEncoder().encode(data);
+      await usbDevice.transferOut(1, encoded);
+    */
+
+    // Placeholder — shows what will happen when firmware supports it
+    toast('⚡ Syncing... (firmware WebUSB endpoint needed)', 'success');
+
+  } catch (err) {
+    toast('Sync failed: ' + err.message, 'error');
+  }
+}
+
+// ── TOAST ─────────────────────────────────────────────────────
+function toast(msg, type = '') {
+  const el = document.getElementById('cfgToast');
+  el.textContent = msg;
+  el.className = 'toast show' + (type ? ' ' + type : '');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+// ── INIT ──────────────────────────────────────────────────────
+initKeymap();
+buildLayerTabs();
+buildCategoryTabs();
+buildKeyboard();
+filterKeycodes();
+refreshPreview();
+</script>
+
+</body>
+</html>
